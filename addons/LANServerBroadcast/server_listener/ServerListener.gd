@@ -13,6 +13,8 @@ const MAX_PACKET_BYTES := 4096
 const MIN_PACKET_BYTES := 8
 # How often to look for servers that have gone quiet
 const CLEAN_UP_INTERVAL := 1.0
+# Packets read per frame. The rest wait in the socket for the next frame
+const MAX_PACKETS_PER_FRAME := 32
 
 var cleanUpTimer := Timer.new()
 var socketUDP := PacketPeerUDP.new()
@@ -31,6 +33,10 @@ var knownServers = {}
 # New servers are ignored while this many are already known
 @export var max_servers: int = 64
 
+# With unique_by_port, new servers from an IP address are ignored while
+# this many from that address are already known
+@export var max_servers_per_ip: int = 8
+
 func _init():
 	cleanUpTimer.wait_time = CLEAN_UP_INTERVAL
 	cleanUpTimer.one_shot = false
@@ -47,7 +53,9 @@ func _ready():
 		print("GameServer LAN service: Listening on port: " + str(listenPort))
 
 func _process(delta):
-	while socketUDP.get_available_packet_count() > 0:
+	var packets_read = 0
+	while socketUDP.get_available_packet_count() > 0 and packets_read < MAX_PACKETS_PER_FRAME:
+		packets_read += 1
 		var array_bytes = socketUDP.get_packet()
 		var serverIp = socketUDP.get_packet_ip()
 		var serverPort = socketUDP.get_packet_port()
@@ -73,6 +81,8 @@ func receive_packet(array_bytes: PackedByteArray, serverIp: String):
 	# We've discovered a new server! Add it to the list and let people know
 	if not knownServers.has(key):
 		if knownServers.size() >= max_servers:
+			return
+		if unique_by_port and servers_from(serverIp) >= max_servers_per_ip:
 			return
 		var gameInfo = serverMessage
 		gameInfo.ip = serverIp
@@ -106,6 +116,13 @@ func server_key(serverMessage: Dictionary, serverIp: String) -> String:
 		if typeof(port) == TYPE_INT and port > 0 and port <= 65535:
 			return "%s:%d" % [serverIp, port]
 	return serverIp
+
+func servers_from(serverIp: String) -> int:
+	var count = 0
+	for key in knownServers:
+		if knownServers[key].ip == serverIp:
+			count += 1
+	return count
 
 func clean_up():
 	var now = Time.get_unix_time_from_system()
